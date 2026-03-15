@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# Virtual environment
+venv/
+env/
+.env
+.venv
+
+# Logs & runtime data
+*.log
+tradagast.log
+
+# Portfolio state (runtime data, not source)
+portfolio.json
+
+# Saved analyses (user data)
+analyses/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
