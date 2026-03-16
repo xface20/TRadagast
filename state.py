@@ -29,6 +29,11 @@ _state: dict = {
 
     # ── Macro (asset-agnostic) ────────────────────────────────────────────────
     "last_macro_json":  None,
+
+    # ── Intelligence (all 5 assets) ───────────────────────────────────────────
+    "intelligence":         {},    # {"BTC": {metrics, sentiment, qualitative, tradeable, price}, ...}
+    "intelligence_running": False,
+    "recommendation":       None,  # {asset, action, amount_pct, reasoning, yield_rank}
 }
 
 
@@ -92,3 +97,22 @@ def _set_risk_analysis(symbol: str, analysis: dict) -> None:
         d = dict(_state.get("risk_analysis") or {})
         d[symbol] = analysis
         _state["risk_analysis"] = d
+
+
+# ── Intelligence helpers ──────────────────────────────────────────────────────
+
+def _set_asset_intelligence(symbol: str, data: dict) -> None:
+    with _lock:
+        d = dict(_state.get("intelligence") or {})
+        d[symbol] = data
+        _state["intelligence"] = d
+
+
+def _get_asset_intelligence(symbol: str) -> dict | None:
+    with _lock:
+        return (_state.get("intelligence") or {}).get(symbol)
+
+
+def _get_all_intelligence() -> dict:
+    with _lock:
+        return dict(_state.get("intelligence") or {})

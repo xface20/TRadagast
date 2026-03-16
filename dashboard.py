@@ -27,7 +27,8 @@ from llm import llm_chat
 from risk import _trigger_risk_analysis, build_risk_display
 from charts import (build_price_chart, build_rsi_chart,
                     build_macd_chart, build_macro_chart)
-from workers import bot_worker, price_poller
+from workers import price_poller
+from orchestrator import agent_orchestrator
 from tools import ASSET_SYMBOLS, load_portfolio
 from pages.analysis import analysis_layout, register_callbacks as _register_analysis
 
@@ -808,11 +809,11 @@ if __name__ == "__main__":
 
     config.setup_logging()
 
-    threading.Thread(target=bot_worker,   args=(args.interval,),
-                     daemon=True, name="bot-worker").start()
+    threading.Thread(target=agent_orchestrator, args=(args.interval,),
+                     daemon=True, name="agent-orchestrator").start()
     threading.Thread(target=price_poller, daemon=True, name="price-poller").start()
 
     host_ip = socket.gethostbyname(socket.gethostname())
-    logging.info("Dashboard → http://%s:%d  (also http://localhost:%d)",
+    logging.info("Dashboard -> http://%s:%d  (also http://localhost:%d)",
                  host_ip, args.port, args.port)
     app.run(debug=False, host=config.HOST, port=args.port, use_reloader=False)

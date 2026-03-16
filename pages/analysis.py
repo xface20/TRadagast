@@ -8,13 +8,16 @@ from datetime import datetime
 
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Input, Output, State, callback_context, dcc, html, no_update
+from dash import Input, Output, State, callback_context, dcc, html, no_update, MATCH, ALL
 import dash_bootstrap_components as dbc
 
 import config
+import state
 import theme
 from data import fetch_overlay_data
 from charts import build_overlay_chart
+from intelligence import run_intelligence, ALL_ASSETS as _INTEL_ASSETS, TRADEABLE as _TRADEABLE
+from tools import get_all_prices, execute_trade
 
 _ALL_ASSETS = ["BTC", "ETH", "LTC", "Gold", "Oil"]
 _TIMEFRAMES = list(config.TIMEFRAMES.keys())
@@ -154,6 +157,45 @@ def analysis_layout() -> html.Div:
 
             ], width=4),
         ]),
+
+        # ── Intelligence section ──────────────────────────────────────────────
+        html.Hr(style={"borderColor": "#1e1e3a", "margin": "18px 0 12px 0"}),
+
+        dbc.Row([
+            dbc.Col([
+                html.Span("AI INTELLIGENCE", style={
+                    "fontFamily": "monospace", "fontWeight": "bold",
+                    "fontSize": "0.85rem", "color": "#f0a500",
+                    "letterSpacing": "0.1em",
+                }),
+                html.Span(" — sentiment · quantitative · qualitative · recommendation",
+                          style={"color": "#666", "fontSize": "0.72rem",
+                                 "fontFamily": "monospace"}),
+            ], width="auto"),
+            dbc.Col([
+                dbc.Button("⚡ Run Analysis", id="btn-run-intelligence",
+                           n_clicks=0, color="warning", size="sm", outline=True,
+                           style={"fontFamily": "monospace", "fontSize": "0.75rem"}),
+                html.Span(id="intelligence-status",
+                          style={"marginLeft": "10px", "fontFamily": "monospace",
+                                 "fontSize": "0.72rem", "color": "#888"}),
+            ], width="auto", style={"marginLeft": "auto", "display": "flex",
+                                     "alignItems": "center"}),
+        ], className="mb-3", align="center"),
+
+        # Per-asset intelligence cards
+        dbc.Row(id="intelligence-cards", className="g-2 mb-3"),
+
+        # Recommendation panel
+        html.Div(id="recommendation-panel"),
+
+        # Execute recommendation feedback
+        html.Div(id="intelligence-execute-status",
+                 style={"fontFamily": "monospace", "fontSize": "0.8rem",
+                        "color": "#f0a500", "marginTop": "6px", "minHeight": "20px"}),
+
+        # Auto-refresh interval (every 15 min)
+        dcc.Interval(id="intelligence-interval", interval=15 * 60 * 1000, n_intervals=0),
 
         # ── Page-local stores ─────────────────────────────────────────────────
         dcc.Store(id="store-tf-analysis",    storage_type="memory", data="3M"),
@@ -403,3 +445,263 @@ def register_callbacks(app) -> None:
         visible = data.get("visible",   _ALL_ASSETS)
         shapes  = data.get("shapes",    [])
         return tf, visible, shapes, f"✓ Loaded: {data.get('name', filename[:-5])}"
+
+    # ── Intelligence: trigger on button or interval ────────────────────────────
+
+    @app.callback(
+        Output("intelligence-status", "children"),
+        Input("btn-run-intelligence",  "n_clicks"),
+        Input("intelligence-interval", "n_intervals"),
+        prevent_initial_call=True,
+    )
+    def trigger_intelligence(_btn, _interval):
+        portfolio = state._get("last_portfolio") or {}
+        run_intelligence(portfolio)
+        return "Analysing all 5 assets…"
+
+    # ── Intelligence: render per-asset cards ──────────────────────────────────
+
+    @app.callback(
+        Output("intelligence-cards",   "children"),
+        Output("intelligence-status",  "children", allow_duplicate=True),
+        Input("store-overlay", "data"),   # re-render whenever overlay refreshes
+        Input("btn-run-intelligence", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def render_intelligence_cards(_overlay, _btn):
+        all_data = state._get_all_intelligence()
+        if not all_data:
+            return [], "No analysis yet — click Run Analysis"
+
+        _SENT_COLOR = {
+            "BULLISH": theme.C_UP,
+            "NEUTRAL": theme.C_TEXT,
+            "BEARISH": theme.C_DOWN,
+        }
+
+        cards = []
+        for sym in _INTEL_ASSETS:
+            data = all_data.get(sym)
+            if not data:
+                cards.append(dbc.Col(
+                    dbc.Card(dbc.CardBody([
+                        html.P(sym, style={"fontFamily": "monospace", "fontWeight": "bold",
+                                           "color": _ASSET_COLORS.get(sym, theme.C_TEXT),
+                                           "fontSize": "0.85rem", "marginBottom": "4px"}),
+                        html.P("Pending…", className="text-muted small mb-0"),
+                    ]), style=theme.CARD),
+                    width=12, md=6, lg=4, xl=True,
+                ))
+                continue
+
+            m  = data.get("metrics", {})
+            s  = data.get("sentiment", {})
+            q  = data.get("qualitative", {})
+            sent      = s.get("sentiment", "NEUTRAL")
+            sent_col  = _SENT_COLOR.get(sent, theme.C_TEXT)
+            rsi_c     = (theme.C_DOWN if m.get("rsi", 50) > 70
+                         else theme.C_UP if m.get("rsi", 50) < 30 else theme.C_TEXT)
+
+            cards.append(dbc.Col(
+                dbc.Card(dbc.CardBody([
+                    dbc.Row([
+                        dbc.Col(html.Span(sym, style={
+                            "fontFamily": "monospace", "fontWeight": "bold",
+                            "color": _ASSET_COLORS.get(sym, theme.C_TEXT),
+                            "fontSize": "0.85rem",
+                        }), width="auto"),
+                        dbc.Col(dbc.Badge(
+                            sent, color="success" if sent == "BULLISH" else
+                                        "danger" if sent == "BEARISH" else "secondary",
+                            style={"fontFamily": "monospace", "fontSize": "0.65rem"},
+                        ), width="auto", style={"marginLeft": "auto"}),
+                    ], className="mb-2 g-0", align="center"),
+
+                    html.P(f"${data.get('price', 0):,.2f}",
+                           style={"fontFamily": "monospace", "fontSize": "1.0rem",
+                                  "fontWeight": "bold", "color": theme.C_TEXT,
+                                  "marginBottom": "4px"}),
+
+                    html.Div([
+                        html.Span(f"RSI {m.get('rsi', 0):.0f}",
+                                  style={"fontFamily": "monospace", "fontSize": "0.72rem",
+                                         "color": rsi_c, "marginRight": "8px"}),
+                        html.Span(f"Vol {m.get('vol_ann_pct', 0):.0f}%",
+                                  style={"fontFamily": "monospace", "fontSize": "0.72rem",
+                                         "color": theme.C_TEXT, "marginRight": "8px"}),
+                        html.Span(f"Risk {m.get('score', 0):.0f}",
+                                  style={"fontFamily": "monospace", "fontSize": "0.72rem",
+                                         "color": theme.C_DOWN if m.get("score", 0) > 65
+                                                  else theme.C_SMA20 if m.get("score", 0) > 35
+                                                  else theme.C_UP}),
+                    ], style={"marginBottom": "6px"}),
+
+                    html.P(s.get("signal", ""),
+                           style={"fontFamily": "monospace", "fontSize": "0.72rem",
+                                  "color": sent_col, "fontStyle": "italic",
+                                  "marginBottom": "4px"}),
+
+                    html.P(q.get("outlook", ""),
+                           className="text-muted mb-1",
+                           style={"fontSize": "0.73rem"}),
+
+                    html.Div([
+                        html.Span("Catalyst: ", style={"fontSize": "0.68rem", "color": "#777"}),
+                        html.Span(q.get("key_catalyst", ""),
+                                  style={"fontSize": "0.68rem", "color": theme.C_UP}),
+                    ], style={"marginBottom": "2px"}) if q.get("key_catalyst") else html.Div(),
+
+                    html.Div([
+                        html.Span("Risk: ", style={"fontSize": "0.68rem", "color": "#777"}),
+                        html.Span(q.get("primary_risk", ""),
+                                  style={"fontSize": "0.68rem", "color": theme.C_DOWN}),
+                    ]) if q.get("primary_risk") else html.Div(),
+
+                ]), style=theme.CARD),
+                width=12, md=6, lg=4, xl=True,
+            ))
+
+        running = state._get("intelligence_running")
+        status  = "Analysing…" if running else f"Last run: {len(all_data)}/5 assets"
+        return cards, status
+
+    # ── Intelligence: recommendation panel ────────────────────────────────────
+
+    @app.callback(
+        Output("recommendation-panel", "children"),
+        Input("btn-run-intelligence", "n_clicks"),
+        Input("store-overlay", "data"),
+        prevent_initial_call=True,
+    )
+    def render_recommendation(_btn, _overlay):
+        rec = state._get("recommendation")
+        if not rec:
+            return html.Div()
+
+        asset      = rec.get("asset", "?")
+        action     = rec.get("action", "HOLD")
+        amount_pct = rec.get("amount_pct", 0)
+        reasoning  = rec.get("reasoning", "")
+        yield_rank = rec.get("yield_rank", [])
+        tradeable  = asset in _TRADEABLE
+
+        action_color = ("success" if action == "BUY"
+                        else "danger" if action == "SELL" else "secondary")
+
+        rank_rows = []
+        for i, item in enumerate(yield_rank[:5], 1):
+            rank_rows.append(dbc.Row([
+                dbc.Col(html.Span(f"#{i}", style={"color": "#888", "fontFamily": "monospace",
+                                                   "fontSize": "0.72rem"}), width=1),
+                dbc.Col(html.Span(item.get("asset", "?"),
+                                  style={"fontFamily": "monospace", "fontWeight": "bold",
+                                         "fontSize": "0.78rem",
+                                         "color": _ASSET_COLORS.get(item.get("asset"), theme.C_TEXT)}),
+                        width=2),
+                dbc.Col(dbc.Progress(
+                    value=item.get("score", 0), max=100,
+                    style={"height": "8px", "backgroundColor": "#1a1a2e"},
+                    color="success" if item.get("score", 0) > 65
+                          else "warning" if item.get("score", 0) > 40 else "danger",
+                ), width=3),
+                dbc.Col(html.Span(f"{item.get('score', 0)}/100",
+                                  style={"fontFamily": "monospace", "fontSize": "0.72rem",
+                                         "color": "#aaa"}), width=2),
+                dbc.Col(html.Span(item.get("note", ""),
+                                  style={"fontSize": "0.7rem", "color": "#888"}), width=4),
+            ], className="mb-1 g-1", align="center"))
+
+        execute_btn = html.Div()
+        if tradeable and action in ("BUY", "SELL"):
+            portfolio  = state._get("last_portfolio") or {}
+            total      = portfolio.get("total_value_usd", 10000)
+            amount_usd = round(total * amount_pct / 100, 2)
+            execute_btn = dbc.Button(
+                f"⚡ Propose {action} {asset} ${amount_usd:,.2f}",
+                id={"type": "btn-execute-rec", "asset": asset,
+                    "action": action, "amount": amount_usd},
+                color=action_color, size="sm", outline=True,
+                style={"fontFamily": "monospace", "fontSize": "0.78rem", "marginTop": "8px"},
+            )
+
+        return dbc.Card(dbc.CardBody([
+            dbc.Row([
+                dbc.Col([
+                    html.P("AI RECOMMENDATION", className="text-uppercase text-muted mb-1",
+                           style={"fontSize": "0.7rem", "letterSpacing": "0.1em"}),
+                    dbc.Row([
+                        dbc.Col(html.Span(asset, style={
+                            "fontFamily": "monospace", "fontWeight": "bold",
+                            "fontSize": "1.2rem",
+                            "color": _ASSET_COLORS.get(asset, theme.C_TEXT),
+                        }), width="auto"),
+                        dbc.Col(dbc.Badge(action, color=action_color,
+                                          style={"fontFamily": "monospace",
+                                                 "fontSize": "0.8rem", "padding": "4px 8px"}),
+                                width="auto"),
+                        dbc.Col(html.Span(f"{amount_pct}% of portfolio",
+                                          style={"fontFamily": "monospace", "fontSize": "0.75rem",
+                                                 "color": "#aaa"}), width="auto"),
+                    ], className="g-2 mb-2", align="center"),
+                    html.P(reasoning, style={"fontSize": "0.8rem", "color": "#ccc",
+                                            "fontStyle": "italic", "marginBottom": "0"}),
+                    execute_btn,
+                ], width=5),
+
+                dbc.Col([
+                    html.P("YIELD RANK", className="text-uppercase text-muted mb-2",
+                           style={"fontSize": "0.7rem", "letterSpacing": "0.1em"}),
+                    html.Div(rank_rows),
+                ], width=7),
+            ]),
+        ]), style={**theme.CARD, "borderLeft": f"3px solid {'#00c896' if action == 'BUY' else '#ff4a6e' if action == 'SELL' else '#888'}",
+                   "marginBottom": "12px"})
+
+    # ── Intelligence: execute recommendation ──────────────────────────────────
+
+    @app.callback(
+        Output("intelligence-execute-status", "children"),
+        Input({"type": "btn-execute-rec", "asset": ALL,
+               "action": ALL, "amount": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def execute_recommendation(n_clicks_list):
+        if not any(n for n in (n_clicks_list or []) if n):
+            return no_update
+        ctx    = callback_context
+        if not ctx.triggered:
+            return no_update
+        import json as _json
+        prop_id = ctx.triggered[0]["prop_id"]
+        try:
+            id_part = prop_id.split(".")[0]
+            btn_id  = _json.loads(id_part)
+        except Exception:
+            return no_update
+
+        asset      = btn_id.get("asset")
+        action     = btn_id.get("action")
+        amount_usd = float(btn_id.get("amount", 0))
+
+        if not asset or action not in ("BUY", "SELL") or amount_usd <= 0:
+            return "Invalid trade parameters."
+
+        prices = state._get("last_prices") or {}
+        price  = (prices.get(asset) or {}).get("price_usd")
+        if not price:
+            return f"No live price for {asset} — cannot execute."
+
+        import time as _time
+        state._set(
+            bot_status="AWAITING CONFIRMATION",
+            pending={
+                "action":     action,
+                "symbol":     asset,
+                "amount_usd": amount_usd,
+                "reasoning":  "AI intelligence recommendation",
+                "ts":         _time.time(),
+            },
+            decision_result=None,
+        )
+        state._decision_response.clear()
+        return f"⏳ {action} {asset} ${amount_usd:,.2f} proposed — confirm in the Trading tab."

@@ -2,6 +2,7 @@
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
@@ -38,15 +39,21 @@ def _run_bot_cycle(interval: int) -> None:
     portfolio = get_portfolio(prices)
     state._set(last_portfolio=portfolio)
 
+    # Fetch all price histories in parallel (independent HTTP calls)
+    histories: dict = {}
+    with ThreadPoolExecutor(max_workers=len(ASSET_SYMBOLS)) as ex:
+        future_to_sym = {ex.submit(get_price_history, sym): sym for sym in ASSET_SYMBOLS}
+        for fut in as_completed(future_to_sym):
+            sym = future_to_sym[fut]
+            try:
+                histories[sym] = fut.result()
+            except Exception:
+                histories[sym] = []
+
     # Sequential LLM decision → confirmation for each asset
     for symbol in ASSET_SYMBOLS:
         price_data = prices[symbol]
-
-        history: list = []
-        try:
-            history = get_price_history(symbol)
-        except Exception:
-            pass
+        history    = histories.get(symbol, [])
 
         decision   = llm_trade(symbol, price_data, history, portfolio)
         action     = decision.get("action", "HOLD").upper()

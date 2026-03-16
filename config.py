@@ -7,7 +7,7 @@ import sys
 
 # ── LLM ───────────────────────────────────────────────────────────────────────
 OLLAMA_URL   = os.environ.get("OLLAMA_URL",   "http://localhost:11434/api/chat")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:3b")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:14b")
 
 # ── Bot timing ────────────────────────────────────────────────────────────────
 DEFAULT_INTERVAL = int(os.environ.get("BOT_INTERVAL",    "300"))
