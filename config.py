@@ -7,7 +7,17 @@ import sys
 
 # ── LLM ───────────────────────────────────────────────────────────────────────
 OLLAMA_URL   = os.environ.get("OLLAMA_URL",   "http://localhost:11434/api/chat")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:14b")
+OLLAMA_MODEL_NANO = os.environ.get("OLLAMA_MODEL_NANO", "nemotron-3-nano:4b")
+OLLAMA_MODEL_FAST = os.environ.get("OLLAMA_MODEL_FAST", "qwen3:14b")
+OLLAMA_MODEL_DEEP = os.environ.get("OLLAMA_MODEL_DEEP", "nemotron-optimal")
+
+# ── Ollama inference tuning (RTX 3060 12GB + 128GB RAM) ───────────────────────
+# num_gpu: layers offloaded to GPU VRAM (~8 layers fit in 10GB for this MoE model)
+# num_thread: physical CPU cores (half of logical threads for HT CPUs)
+# num_batch: prompt eval batch size — higher = faster prompt processing on CPU
+OLLAMA_NUM_GPU   = int(os.environ.get("OLLAMA_NUM_GPU",   "12"))
+OLLAMA_NUM_THREAD = int(os.environ.get("OLLAMA_NUM_THREAD", "16"))
+OLLAMA_NUM_BATCH  = int(os.environ.get("OLLAMA_NUM_BATCH",  "1024"))
 
 # ── Bot timing ────────────────────────────────────────────────────────────────
 DEFAULT_INTERVAL = int(os.environ.get("BOT_INTERVAL",    "300"))

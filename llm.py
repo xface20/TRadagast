@@ -13,13 +13,20 @@ import state
 # num_ctx: limit KV-cache to prompt size — massive speedup on large models
 # num_predict: cap output tokens (trade JSON ~60 tok, risk JSON ~200 tok, chat ~150 tok)
 # temperature: near-zero for deterministic JSON; moderate for free-form chat
+# Hardware tuning injected from config (GPU layers, CPU threads, batch size)
 
-_JSON_OPTS = {"temperature": 0.1, "num_ctx": 2048, "num_predict": 150, "repeat_penalty": 1.1}
-_RISK_OPTS = {"temperature": 0.1, "num_ctx": 2048, "num_predict": 400, "repeat_penalty": 1.1}
-_CHAT_OPTS = {"temperature": 0.7, "num_ctx": 4096, "num_predict": 256}
-_SENTIMENT_OPTS = {"temperature": 0.1, "num_ctx": 2048, "num_predict": 100, "repeat_penalty": 1.1}
-_QUAL_OPTS      = {"temperature": 0.3, "num_ctx": 2048, "num_predict": 300, "repeat_penalty": 1.1}
-_REC_OPTS       = {"temperature": 0.1, "num_ctx": 4096, "num_predict": 500, "repeat_penalty": 1.1}
+_HW_OPTS = {
+    "num_gpu":   config.OLLAMA_NUM_GPU,
+    "num_thread": config.OLLAMA_NUM_THREAD,
+    "num_batch":  config.OLLAMA_NUM_BATCH,
+}
+
+_JSON_OPTS = {**_HW_OPTS, "temperature": 0.1, "num_ctx": 1024, "num_predict": 150, "repeat_penalty": 1.1}
+_RISK_OPTS = {**_HW_OPTS, "temperature": 0.1, "num_ctx": 1024, "num_predict": 400, "repeat_penalty": 1.1}
+_CHAT_OPTS = {**_HW_OPTS, "temperature": 0.7, "num_ctx": 2048, "num_predict": 256}
+_SENTIMENT_OPTS = {**_HW_OPTS, "temperature": 0.1, "num_ctx": 1024, "num_predict": 100, "repeat_penalty": 1.1}
+_QUAL_OPTS      = {**_HW_OPTS, "temperature": 0.3, "num_ctx": 1024, "num_predict": 300, "repeat_penalty": 1.1}
+_REC_OPTS       = {**_HW_OPTS, "temperature": 0.1, "num_ctx": 2048, "num_predict": 500, "repeat_penalty": 1.1}
 
 # ── System prompts ─────────────────────────────────────────────────────────────
 
@@ -71,10 +78,11 @@ _REC_SYS = (
 
 # ── Core LLM call ──────────────────────────────────────────────────────────────
 
-def _llm(messages: list, timeout: int = 180, *,
-         options: dict | None = None, fmt: str | None = None) -> str:
+def _llm(messages: list, timeout: int = 360, *,
+         options: dict | None = None, fmt: str | None = None,
+         model: str | None = None) -> str:
     payload: dict = {
-        "model": config.OLLAMA_MODEL,
+        "model": model or config.OLLAMA_MODEL_FAST,
         "stream": False,
         "think": False,
         "messages": messages,
@@ -167,6 +175,7 @@ def llm_sentiment(symbol: str, metrics: dict) -> dict:
         [{"role": "system", "content": _SENTIMENT_SYS},
          {"role": "user",   "content": prompt}],
         options=_SENTIMENT_OPTS, fmt="json",
+        model=config.OLLAMA_MODEL_DEEP, timeout=600,
     )
     if not raw:
         return {"sentiment": "NEUTRAL", "score": 50, "signal": "LLM unavailable"}
@@ -188,6 +197,7 @@ def llm_qualitative(symbol: str, metrics: dict, sentiment: dict) -> dict:
         [{"role": "system", "content": _QUAL_SYS},
          {"role": "user",   "content": prompt}],
         options=_QUAL_OPTS, fmt="json",
+        model=config.OLLAMA_MODEL_DEEP, timeout=600,
     )
     if not raw:
         return {"outlook": "Unavailable", "key_catalyst": "", "primary_risk": ""}
@@ -214,6 +224,7 @@ def llm_recommend(analyses: dict) -> dict:
         [{"role": "system", "content": _REC_SYS},
          {"role": "user",   "content": prompt}],
         options=_REC_OPTS, fmt="json",
+        model=config.OLLAMA_MODEL_DEEP, timeout=600,
     )
     if not raw:
         return {}

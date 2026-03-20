@@ -32,10 +32,10 @@ from agent_tools import (
 
 # ── Ollama client (OpenAI-compatible) ─────────────────────────────────────────
 
-def _ollama_client() -> OpenAIChatCompletionClient:
+def _ollama_client(model: str | None = None) -> OpenAIChatCompletionClient:
     """Create an OpenAI-compatible client pointing at local Ollama."""
     return OpenAIChatCompletionClient(
-        model=config.OLLAMA_MODEL,
+        model=model or config.OLLAMA_MODEL_FAST,
         base_url="http://localhost:11434/v1",
         api_key="ollama",           # required by the client but ignored by Ollama
         model_info={
@@ -53,7 +53,7 @@ def _ollama_client() -> OpenAIChatCompletionClient:
 def _make_price_agent() -> AssistantAgent:
     return AssistantAgent(
         name="PriceAgent",
-        model_client=_ollama_client(),
+        model_client=_ollama_client(config.OLLAMA_MODEL_NANO),
         tools=[tool_fetch_prices],
         handoffs=["TradingAgent"],
         system_message=(
@@ -66,7 +66,7 @@ def _make_price_agent() -> AssistantAgent:
 def _make_trading_agent() -> AssistantAgent:
     return AssistantAgent(
         name="TradingAgent",
-        model_client=_ollama_client(),
+        model_client=_ollama_client(config.OLLAMA_MODEL_FAST),
         tools=[tool_analyse_asset, tool_propose_trade],
         handoffs=["IntelligenceAgent"],
         system_message=(
@@ -84,7 +84,7 @@ def _make_trading_agent() -> AssistantAgent:
 def _make_intelligence_agent() -> AssistantAgent:
     return AssistantAgent(
         name="IntelligenceAgent",
-        model_client=_ollama_client(),
+        model_client=_ollama_client(config.OLLAMA_MODEL_NANO),
         tools=[tool_run_intelligence],
         system_message=(
             "You are IntelligenceAgent. Call tool_run_intelligence() to start the full "
